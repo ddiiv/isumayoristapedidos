@@ -392,6 +392,7 @@ function armarDatos() {
   db.prepare("INSERT INTO variantes_quitadas (sku, producto_id, color, quitada_en) VALUES ('ISUPRU-ROJ-M', ?, 'Rojo', ?)")
     .run(prueba.id, new Date().toISOString());
   db.prepare("INSERT INTO productos (sku_agrupador, titulo, precio) VALUES ('ISUVIEJO', 'Producto que STOCKER ya no manda', 5000)").run();
+  db.prepare("INSERT INTO variantes (producto_id, sku, color, talle, orden_talle) SELECT id, 'ISUVIEJO-NEG-M', 'Negro', 'M', 2 FROM productos WHERE sku_agrupador = 'ISUVIEJO'").run();
   const stockAntes = db.prepare("SELECT stock FROM variantes WHERE sku = 'ISUPRU-NEG-M'").get().stock;
   const v = (sku, color, talle, precioMayorista) => ({ sku, color, talle, precioMayorista });
   const DESCRIPCION_STOCKER = 'Remera de algodón peinado 24/1. Calce recto, cuello redondo con ribete. Se lava a mano o en lavarropas con agua fría.';
@@ -415,7 +416,8 @@ function armarDatos() {
   chk('ni pisa un color corregido en el panel', 'Negro Azabache', db.prepare("SELECT color FROM variantes WHERE sku = 'ISUPRU-NEG-M'").get().color);
   chk('el producto nuevo entra oculto, hasta que tenga fotos', 0,
     db.prepare("SELECT visible FROM productos WHERE sku_agrupador = 'ISUNUE'").get()?.visible);
-  chk('lo que STOCKER no manda no se borra', true, Boolean(db.prepare("SELECT 1 FROM productos WHERE sku_agrupador = 'ISUVIEJO'").get()));
+  chk('lo que STOCKER no manda no se borra, queda dado de baja', true,
+    Boolean(db.prepare("SELECT 1 FROM variantes WHERE sku = 'ISUVIEJO-NEG-M' AND baja_stocker IS NOT NULL").get()));
   chk('y el stock no se toca', stockAntes, db.prepare("SELECT stock FROM variantes WHERE sku = 'ISUPRU-NEG-M'").get().stock);
   const otra = await stocker.sincronizarCatalogo();
   chk('traerlo otra vez no duplica nada', [0, 2], [otra.nuevos, db.prepare("SELECT COUNT(*) AS n FROM variantes WHERE producto_id = ?").get(prueba.id).n]);
@@ -452,6 +454,87 @@ function armarDatos() {
   await stocker.sincronizarCatalogo();
   chk('si STOCKER la saca, se saca acá también', null, await descripcionPublica());
   servidor.close();
+
+  /*
+   * Las bajas: lo que STOCKER deja de mandar se esconde, nunca se borra, y las
+   * guardas impiden que una respuesta mala esconda el catálogo.
+   */
+  tit('LAS BAJAS DEL CATÁLOGO');
+  const app2 = require('express')().use('/api', publicas);
+  const srv2 = await new Promise((ok) => { const s = app2.listen(0, '127.0.0.1', () => ok(s)); });
+  const skusPublicos = async () => {
+    const r = await fetch(`http://127.0.0.1:${srv2.address().port}/api/catalogo`);
+    return (await r.json()).productos.flatMap((x) => x.combinaciones.map((y) => y.sku)).sort();
+  };
+  const estado = (sku) => db.prepare('SELECT baja_stocker AS b FROM variantes WHERE sku = ?').get(sku)?.b;
+  const catalogo = (productos, extra = {}) => fs.writeFileSync(path.join(CARPETA, '_catalogo.json'),
+    JSON.stringify({ negocio: 7, productos, ...extra }));
+  const prod = (variantes) => ({ skuAgrupador: 'ISUPRU', titulo: 'Remera de prueba v2', categoria: 'Remeras', precioMayorista: 11000,
+    variantes: variantes.map((x) => v(x, 'Negro', x.endsWith('-L') ? 'L' : 'M', 11000)) });
+  const { armarPedido } = require('../src/pedidos');
+
+  chk('la variante que falta no sale en el catálogo público', ['ISUPRU-NEG-M'], await skusPublicos());
+  chk('ni el producto sin variantes vivas', false, (await (await fetch(`http://127.0.0.1:${srv2.address().port}/api/catalogo`)).json())
+    .productos.some((x) => x.sku === 'ISUVIEJO'));
+  chk('y sigue en la base (no se pierde historia)', true, Boolean(db.prepare("SELECT 1 FROM variantes WHERE sku = 'ISUPRU-NEG-L'").get()));
+  const pedidoBaja = armarPedido([{ skuAgrupador: 'ISUPRU', cantidades: { 'ISUPRU-NEG-L': 2 } }]);
+  chk('un pedido con esa variante dice que ya no existe', [0, 1], [pedidoBaja.items.length, pedidoBaja.errores.length]);
+
+  catalogo([prod(['ISUPRU-NEG-M', 'ISUPRU-NEG-L'])]);
+  const reactiva = await stocker.sincronizarCatalogo();
+  chk('si vuelve, se reactiva y se ofrece otra vez', [1, null, ['ISUPRU-NEG-L', 'ISUPRU-NEG-M']],
+    [reactiva.reactivadas, estado('ISUPRU-NEG-L'), await skusPublicos()]);
+
+  db.prepare("INSERT INTO variantes (producto_id, sku, color, talle, orden_talle, solo_portal) VALUES (?, 'ISUPRU-PANEL-M', 'Verde', 'M', 2, 1)").run(prueba.id);
+  catalogo([prod(['ISUPRU-NEG-M'])]);
+  await stocker.sincronizarCatalogo();
+  chk('una variante creada en el panel nunca se da de baja', [null, 'string'], [estado('ISUPRU-PANEL-M'), typeof estado('ISUPRU-NEG-L')]);
+
+  catalogo([prod(['ISUPRU-NEG-M', 'ISUPRU-NEG-L'])]);
+  await stocker.sincronizarCatalogo();
+  catalogo([]);
+  const vacio = await stocker.sincronizarCatalogo();
+  chk('un catálogo vacío no esconde nada', ['vacio', 0, null], [vacio.frenado, vacio.bajas, estado('ISUPRU-NEG-L')]);
+  catalogo([prod(['ISUPRU-NEG-M'])], { truncado: true });
+  const cortado = await stocker.sincronizarCatalogo();
+  chk('un catálogo cortado tampoco', [0, null], [cortado.bajas, estado('ISUPRU-NEG-L')]);
+
+  // Baja masiva: 30 variantes que dejan de venir de golpe esperan a repetirse.
+  db.prepare("INSERT INTO productos (sku_agrupador, titulo, precio) VALUES ('ISUMAS', 'Liquidación', 1000)").run();
+  const mas = db.prepare("SELECT id FROM productos WHERE sku_agrupador = 'ISUMAS'").get().id;
+  const insMas = db.prepare("INSERT INTO variantes (producto_id, sku, color, talle, orden_talle) VALUES (?, ?, 'Negro', 'M', 2)");
+  for (let i = 0; i < 30; i += 1) insMas.run(mas, `ISUMAS-${i}`);
+  catalogo([prod(['ISUPRU-NEG-M', 'ISUPRU-NEG-L'])]);
+  const primera = await stocker.sincronizarCatalogo();
+  chk('una baja masiva frena en la primera pasada', ['masivo', 0, null], [primera.frenado, primera.bajas, estado('ISUMAS-0')]);
+  const segunda = await stocker.sincronizarCatalogo();
+  chk('y se aplica al repetirse', [null, 30, true], [segunda.frenado, segunda.bajas, Boolean(estado('ISUMAS-0'))]);
+
+  const antes = db.prepare('SELECT COUNT(*) n FROM variantes WHERE baja_stocker IS NULL').get().n;
+  catalogo([prod(['ISUPRU-NEG-M'])], { negocio: 99 });
+  let errNegocio = null;
+  await stocker.sincronizarCatalogo().catch((e) => { errNegocio = e.message; });
+  chk('un catálogo de otro negocio da error y no cambia nada', [true, antes],
+    [Boolean(errNegocio), db.prepare('SELECT COUNT(*) n FROM variantes WHERE baja_stocker IS NULL').get().n]);
+
+  const { importarFilas } = require('../src/excel');
+  importarFilas([{ skuAgrupador: 'ISUPRU', titulo: 'Remera de prueba v2', skuVariante: 'ISUPRU-NEG-M', color: 'Negro', talle: 'M' }], { visibleNuevos: false });
+  chk('subir la planilla nunca esconde nada', antes, db.prepare('SELECT COUNT(*) n FROM variantes WHERE baja_stocker IS NULL').get().n);
+
+  // Lo que entró por planilla y STOCKER nunca manda (packs, feria) queda protegido, aun en la primera pasada.
+  importarFilas([{ skuAgrupador: 'ISUPLAN', titulo: 'Pack de planilla', skuVariante: 'ISUPLAN-1', color: 'Negro', talle: 'M' }], { visibleNuevos: false });
+  chk('lo de la planilla nace protegido', 1, db.prepare("SELECT solo_portal s FROM variantes WHERE sku = 'ISUPLAN-1'").get().s);
+  catalogo([prod(['ISUPRU-NEG-M', 'ISUPRU-NEG-L'])]);
+  await stocker.sincronizarCatalogo();
+  chk('y la sincronización no lo esconde', null, estado('ISUPLAN-1'));
+
+  // Misma clave color/talle: la baja vieja (otro SKU) y la recreada viva. El reenvío usa la viva.
+  const pm = db.prepare("SELECT id FROM productos WHERE sku_agrupador = 'ISUPRU'").get().id;
+  db.prepare("INSERT INTO variantes (producto_id, sku, color, talle, orden_talle, baja_stocker) VALUES (?, 'ISUPRU-NEG-M-BAJA9', 'Negro', 'M', 2, '2026-01-01')").run(pm);
+  const lin = stocker.lineasDelPedido({ items: JSON.stringify([{ skuAgrupador: 'ISUPRU', titulo: 'x',
+    detalle: [{ color: 'Negro', talle: 'M', talles: [{ talle: 'M', cantidad: 1 }] }] }]) });
+  chk('el reenvío resuelve con la variante viva, no con la dada de baja', 'ISUPRU-NEG-M', lin[0]?.sku);
+  srv2.close();
 
   /*
    * Que la vuelta falle en silencio es peor que la ida fallando: los pedidos

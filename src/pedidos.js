@@ -124,7 +124,7 @@ function armarPedido(carrito = []) {
     FROM variantes v
     LEFT JOIN colores c ON c.id = v.color_id
     LEFT JOIN talles  t ON t.id = v.talle_id
-    WHERE v.producto_id = ?`);
+    WHERE v.producto_id = ? AND v.baja_stocker IS NULL`);
 
   for (const entrada of Array.isArray(carrito) ? carrito : []) {
     const producto = buscarProducto.get(limpiar(entrada?.skuAgrupador));
@@ -132,6 +132,8 @@ function armarPedido(carrito = []) {
     if (!producto.visible) { errores.push(`"${producto.titulo}" ya no está disponible.`); continue; }
 
     const variantes = buscarVariantes.all(producto.id);
+    // STOCKER dio de baja todas sus variantes: no se descarta callado.
+    if (!variantes.length) { errores.push(`"${producto.titulo}" ya no está disponible.`); continue; }
     const porSku = new Map(variantes.map((v) => [v.sku, v]));
 
     // Cantidades por SKU de variante. Las curvas ya vienen resueltas a

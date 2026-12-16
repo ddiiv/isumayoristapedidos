@@ -116,7 +116,7 @@ r.get('/catalogo', (req, res) => {
     JOIN productos p ON p.id = v.producto_id
     LEFT JOIN colores c ON c.id = v.color_id
     LEFT JOIN talles  t ON t.id = v.talle_id
-    WHERE p.visible = 1
+    WHERE p.visible = 1 AND v.baja_stocker IS NULL
     ORDER BY orden_color, color, orden_talle`).all();
 
   /*

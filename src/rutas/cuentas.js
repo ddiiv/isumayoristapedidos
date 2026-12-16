@@ -262,7 +262,7 @@ r.post('/faltantes', (req, res) => {
     SELECT 1 FROM variantes v
     LEFT JOIN colores c ON c.id = v.color_id
     LEFT JOIN talles  t ON t.id = v.talle_id
-    WHERE v.producto_id = ?
+    WHERE v.producto_id = ? AND v.baja_stocker IS NULL
       AND COALESCE(c.nombre, v.color) = ?
       AND COALESCE(t.nombre, v.talle) = ?`).get(producto.id, color, talle);
   if (existe) return res.json({ ok: true, registrado: false });

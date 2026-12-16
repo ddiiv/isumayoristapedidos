@@ -872,8 +872,8 @@ r.post('/productos/:sku/colores', (req, res) => {
   const existe = db.prepare('SELECT 1 FROM variantes WHERE sku = ?');
   const yaNoQuitada = db.prepare('DELETE FROM variantes_quitadas WHERE sku = ?');
   const insertar = db.prepare(`
-    INSERT INTO variantes (producto_id, sku, color, talle, orden_talle, precio, color_id, talle_id, color_manual)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`);
+    INSERT INTO variantes (producto_id, sku, color, talle, orden_talle, precio, color_id, talle_id, color_manual, solo_portal)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`);
   const codigo = codigoDeColor(color.nombre);
   db.transaction(() => {
     for (const t of talles) {
@@ -2005,8 +2005,9 @@ function grillaDeProducto(sku) {
     FROM variantes v
     LEFT JOIN colores co ON co.id = v.color_id
     LEFT JOIN talles  t  ON t.id  = v.talle_id
-    WHERE v.producto_id = ?
+    WHERE v.producto_id = ? AND v.baja_stocker IS NULL
     ORDER BY orden_color, color, orden_talle`).all(p.id);
+  // Una variante dada de baja no se ofrece (armarPedido la rechaza); si el pedido la tenía, sale como huérfana.
 
   return {
     skuAgrupador: p.sku_agrupador,

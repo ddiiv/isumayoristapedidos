@@ -275,6 +275,50 @@ anotado para entonces.
 
 ---
 
+## Bajas: qué significa que una variante deje de venir
+
+`GET /api/integraciones/isuwaya/catalogo` es la lista **completa** de lo que se
+ofrece (no una novedad). El contrato no cambia; lo que cambia es cómo se lee:
+
+- Una variante que estaba y no vino es una **baja**. Un producto que no vino es
+  una baja de todas sus variantes.
+- No se borra nada: la variante queda con `variantes.baja_stocker` (fecha) y deja
+  de salir en el catálogo público, de entrar en pedidos nuevos y de contarse en
+  los faltantes. Sus fotos, colores corregidos y pedidos viejos no se tocan.
+- Si vuelve a venir (mismo SKU), `baja_stocker` vuelve a NULL sola.
+- Las variantes `solo_portal = 1` no se dan de baja nunca: las creadas en el
+  panel, las que entraron por planilla (packs, feria: STOCKER no las manda en el
+  catálogo) y, al agregarse la columna, **todas** las que ya existían. La primera
+  vez que el catálogo trae un SKU, pasa a `solo_portal = 0` y desde ahí entra en
+  las bajas. Lo que STOCKER ya no mandaba antes de esa primera vuelta queda
+  protegido (visible) hasta revisarlo a mano; el resumen informa `soloPortal`.
+  La planilla (`importarFilas`) tampoco da de baja: puede venir parcial.
+- Dos variantes con el mismo color y talle (una dada de baja con su SKU viejo y
+  la recreada con otro SKU): el reenvío de pedidos usa la viva; la grilla de
+  edición de pedidos no ofrece las dadas de baja (si el pedido las tenía, salen
+  como huérfanas para poder quitarlas).
+
+Protecciones, para que una respuesta mala no esconda el catálogo (se anotan en
+`stocker_catalogo_ultimo` como `frenado`, `bajas`, `reactivadas`, `bajasEjemplo`):
+
+1. `truncado = true`: no hay bajas.
+2. Cero variantes recibidas: no hay bajas (`frenado: 'vacio'`).
+3. Baja masiva (más de 20 y más de la mitad de lo que se ofrece): se frena
+   (`frenado: 'masivo'`) y se aplica recién si la pasada siguiente (~15 min)
+   pide exactamente el mismo número. Se guarda en `config.stocker_bajas_pendientes`.
+4. Si `STOCKER_NEGOCIO` está puesto y el catálogo trae otro `negocio`: error, no
+   se importa nada.
+5. Respuesta no 2xx, timeout o JSON inválido: error, no se aplica nada.
+
+Pedidos en curso: los ya confirmados guardan copia JSON y no se tocan. Un
+reenvío (`modificado`) prefiere la variante viva; sólo si no hay otra para ese
+color y talle viaja el SKU de la dada de baja y, si STOCKER ya no lo reconoce, la
+solicitud queda `SIN_IDENTIFICAR` para que lo resuelva una persona. Un carrito del navegador con una variante dada
+de baja recibe "ya no existe" al confirmar. Para deshacer una pasada:
+`UPDATE variantes SET baja_stocker = NULL`.
+
+---
+
 ## Para probar el otro lado
 
 `pruebas/stocker-de-prueba.cjs` es un STOCKER de mentira que guarda en archivos

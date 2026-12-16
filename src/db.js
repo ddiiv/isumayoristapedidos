@@ -498,6 +498,27 @@ if (!leerConfig('altas_desde')) guardarConfig('altas_desde', new Date().toISOStr
 asegurarColumna('variantes', 'color_manual', 'INTEGER NOT NULL DEFAULT 0');
 
 /*
+ * Variantes que STOCKER dio de baja, y las que nacieron en el panel.
+ *
+ * El catálogo de STOCKER es la lista completa de lo que se ofrece: una variante
+ * que estaba y ya no viene es una baja. Acá no se borra —hay pedidos, fotos y
+ * colores corregidos colgados— sino que se esconde con la fecha en
+ * `baja_stocker` (NULL = se ofrece). Si vuelve a venir, se reactiva sola.
+ *
+ * `solo_portal` marca lo creado en el panel (agregar color): STOCKER no lo
+ * conoce y la sincronización nunca lo da de baja.
+ */
+asegurarColumna('variantes', 'baja_stocker', 'TEXT');
+{
+  const nueva = !db.prepare('PRAGMA table_info(variantes)').all().some((c) => c.name === 'solo_portal');
+  asegurarColumna('variantes', 'solo_portal', 'INTEGER NOT NULL DEFAULT 0');
+  // Conservador: no se sabe cuáles vinieron de STOCKER (planilla, packs, feria, panel).
+  // Todo nace protegido y la primera sincronización le devuelve 0 a lo que STOCKER sí manda;
+  // lo que no manda nunca se esconde solo (queda en `soloPortal` del resumen para revisarlo).
+  if (nueva) db.exec('UPDATE variantes SET solo_portal = 1');
+}
+
+/*
  * Las variantes quitadas desde el panel, para que la planilla no las reviva.
  *
  * El importador crea lo que falta: un color quitado a mano volvería en la

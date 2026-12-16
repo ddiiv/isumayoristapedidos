@@ -155,8 +155,12 @@ async function importarPlanilla(buffer) {
  *
  * `visibleNuevos` decide si un producto que no existía sale publicado. La
  * sincronización automática los deja ocultos: llegarían a la página sin fotos.
+ *
+ * `desdeStocker`: las variantes nuevas de la planilla nacen `solo_portal = 1` (no se
+ * sabe si STOCKER las ofrece: packs, feria) y la sincronización de bajas no las
+ * esconde; la primera vez que el catálogo las trae pasan a 0 y entran en las bajas.
  */
-function importarFilas(filas, { visibleNuevos = true } = {}) {
+function importarFilas(filas, { visibleNuevos = true, desdeStocker = false } = {}) {
   const resumen = {
     filas: 0, productos: 0, variantes: 0, categorias: 0, nuevos: 0,
     sinAgrupador: 0, atributosPorPosicion: 0, ignoradas: 0,
@@ -179,8 +183,8 @@ function importarFilas(filas, { visibleNuevos = true } = {}) {
       modelo = excluded.modelo, genero = excluded.genero, precio = excluded.precio`);
   const buscarProducto = db.prepare('SELECT id FROM productos WHERE sku_agrupador = ?');
   const upsertVariante = db.prepare(`
-    INSERT INTO variantes (producto_id, sku, color, talle, orden_talle, precio)
-    VALUES (@productoId, @sku, @color, @talle, @ordenTalle, @precio)
+    INSERT INTO variantes (producto_id, sku, color, talle, orden_talle, precio, solo_portal)
+    VALUES (@productoId, @sku, @color, @talle, @ordenTalle, @precio, @soloPortal)
     ON CONFLICT(sku) DO UPDATE SET
       producto_id = excluded.producto_id,
       -- Un color corregido a mano en el panel no lo pisa la planilla.
@@ -251,6 +255,7 @@ function importarFilas(filas, { visibleNuevos = true } = {}) {
         color: norm(f.color), talle,
         ordenTalle: ordenDeTalle(talle),
         precio: f.precioVariante ?? null,
+        soloPortal: desdeStocker ? 0 : 1,
       });
       resumen.variantes += 1;
     }
@@ -260,4 +265,4 @@ function importarFilas(filas, { visibleNuevos = true } = {}) {
   return resumen;
 }
 
-module.exports = { importarPlanilla, importarFilas, repartirAtributos, ordenDeTalle };
+module.exports = { importarPlanilla, importarFilas, repartirAtributos, ordenDeTalle, norm };

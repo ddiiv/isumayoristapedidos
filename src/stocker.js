@@ -1,7 +1,7 @@
 const {
   db, leerConfig, guardarConfig, normalizarEstado, puedePasar, registrarEstado,
 } = require('./db');
-const { importarFilas } = require('./excel');
+const { importarFilas, norm } = require('./excel');
 
 /*
  * Lo que ISUWAYA le cuenta a STOCKER.
@@ -118,7 +118,9 @@ function variantesDelProducto(skuAgrupador) {
     JOIN productos p ON p.id = v.producto_id
     LEFT JOIN colores c ON c.id = v.color_id
     LEFT JOIN talles  t ON t.id = v.talle_id
-    WHERE p.sku_agrupador = ?`).all(skuAgrupador);
+    WHERE p.sku_agrupador = ?
+    ORDER BY (v.baja_stocker IS NOT NULL) DESC, v.id`).all(skuAgrupador);
+  // Las dadas de baja primero: si el mismo color y talle se recreó con otro SKU, la viva pisa a la muerta.
   return new Map(filas.map((f) => [`${f.color}|${f.talle}`, f]));
 }
 
@@ -725,9 +727,55 @@ async function sincronizarStock({ completo = false } = {}) {
  * STOCKER en vez de quedar el producto sin nada.
  */
 const CLAVE_CATALOGO = 'stocker_catalogo_ultimo';
+const CLAVE_BAJAS_PENDIENTES = 'stocker_bajas_pendientes';
+// Una baja masiva (más que esto Y más de la mitad de lo que se ofrece) espera a repetirse en la vuelta siguiente.
+const BAJAS_MASIVAS_DESDE = 20;
 
 function ultimoCatalogo() {
   try { return JSON.parse(leerConfig(CLAVE_CATALOGO) || 'null'); } catch { return null; }
+}
+
+/*
+ * La ausencia en la foto completa es una baja: la variante que ya no viene se
+ * esconde (`baja_stocker`), nunca se borra. La planilla, en cambio, puede venir
+ * parcial y por eso no pasa por acá.
+ *
+ * Guardas, para que una respuesta mala no esconda el catálogo entero:
+ *   - cortado (`truncado`) o sin ninguna variante: no hay bajas.
+ *   - baja masiva: no se aplica hasta que la pasada siguiente pida exactamente
+ *     el mismo número. Un tropiezo pasajero no esconde nada y una liquidación
+ *     de temporada real se aplica sola en la vuelta que sigue.
+ */
+function aplicarBajas(filas, truncado) {
+  const vistos = filas.filter((f) => norm(f.titulo) && norm(f.skuVariante)).map((f) => norm(f.skuVariante));
+  const salida = { bajas: 0, reactivadas: 0, frenado: null, bajasEjemplo: [] };
+  const lista = JSON.stringify([...new Set(vistos)]);
+  const fuera = "solo_portal = 0 AND baja_stocker IS NULL AND sku NOT IN (SELECT value FROM json_each(?))";
+  db.transaction(() => {
+    // Lo que vuelve a venir se reactiva aunque la pasada esté frenada.
+    salida.reactivadas = db.prepare(`UPDATE variantes SET baja_stocker = NULL, solo_portal = 0
+      WHERE sku IN (SELECT value FROM json_each(?)) AND (baja_stocker IS NOT NULL OR solo_portal = 1)`).run(lista).changes;
+
+    if (truncado) return;
+    if (!vistos.length) { salida.frenado = 'vacio'; return; }
+
+    const saldrian = db.prepare(`SELECT sku FROM variantes WHERE ${fuera}`).all(lista).map((r) => r.sku);
+    const activas = db.prepare('SELECT COUNT(*) n FROM variantes WHERE solo_portal = 0 AND baja_stocker IS NULL').get().n;
+    const masivo = saldrian.length > BAJAS_MASIVAS_DESDE && saldrian.length > activas / 2;
+    if (masivo && leerConfig(CLAVE_BAJAS_PENDIENTES) !== String(saldrian.length)) {
+      guardarConfig(CLAVE_BAJAS_PENDIENTES, String(saldrian.length));
+      salida.frenado = 'masivo';
+      salida.bajasEjemplo = saldrian.slice(0, 20);
+      salida.saldrian = saldrian.length;
+      return;
+    }
+    guardarConfig(CLAVE_BAJAS_PENDIENTES, '');
+    if (!saldrian.length) return;
+    salida.bajas = db.prepare(`UPDATE variantes SET baja_stocker = ? WHERE ${fuera}`).run(new Date().toISOString(), lista).changes;
+    salida.bajasEjemplo = saldrian.slice(0, 20);
+  })();
+  salida.soloPortal = db.prepare('SELECT COUNT(*) n FROM variantes WHERE solo_portal = 1').get().n;
+  return salida;
 }
 
 async function sincronizarCatalogo() {
@@ -735,6 +783,10 @@ async function sincronizarCatalogo() {
   let datos;
   try {
     datos = await traer(`${URL_BASE}${RUTA_CATALOGO}`);
+    // Importaría el catálogo de otro negocio y las bajas esconderían el propio.
+    if (NEGOCIO && datos.negocio != null && Number(datos.negocio) !== NEGOCIO) {
+      throw new Error('El catálogo que llegó es de otro negocio: no se importó.');
+    }
     ultimoErrorCatalogo = null;
   } catch (e) {
     ultimoErrorCatalogo = String(e.message || e).slice(0, 200);
@@ -751,7 +803,8 @@ async function sincronizarCatalogo() {
       });
     }
   }
-  const resumen = { ...importarFilas(filas, { visibleNuevos: false }), truncado: Boolean(datos.truncado) };
+  const resumen = { ...importarFilas(filas, { visibleNuevos: false, desdeStocker: true }), truncado: Boolean(datos.truncado) };
+  Object.assign(resumen, aplicarBajas(filas, Boolean(datos.truncado)));
   const guardarDescripcion = db.prepare('UPDATE productos SET stocker_descripcion = ? WHERE sku_agrupador = ?');
   db.transaction(() => {
     for (const p of datos.productos || []) {
