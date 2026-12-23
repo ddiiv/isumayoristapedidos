@@ -699,6 +699,15 @@ async function sincronizarStock({ completo = false } = {}) {
   });
   aplicar(datos.stock || []);
 
+  // Las pausadas a mano: Stocker las manda aparte. Una respuesta sin la lista (Stocker viejo) no toca nada.
+  if (Array.isArray(datos.pausados)) {
+    db.transaction(() => {
+      db.prepare('UPDATE variantes SET pausado = 0 WHERE pausado != 0').run();
+      const pausar = db.prepare('UPDATE variantes SET pausado = 1 WHERE sku = ?');
+      for (const sku of datos.pausados) pausar.run(String(sku));
+    })();
+  }
+
   // Con la respuesta cortada no se mueve la marca: la próxima vuelta pide lo mismo.
   if (datos.generadoEn && !datos.truncado) guardarConfig(CLAVE_STOCK, datos.generadoEn);
   return {

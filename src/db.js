@@ -443,6 +443,8 @@ asegurarColumna('productos', 'fotos_propias', 'INTEGER NOT NULL DEFAULT 0');
  * esa variante, que no es lo mismo que cero.
  */
 asegurarColumna('variantes', 'stock', 'INTEGER');
+// Pausada a mano en Stocker (ya no se vende): sale del catálogo. El catálogo NO mira el stock: puede haber en depósito o feria.
+asegurarColumna('variantes', 'pausado', 'INTEGER DEFAULT 0');
 
 asegurarColumna('productos', 'creado_en', 'TEXT');
 asegurarColumna('productos', 'novedad', 'INTEGER');

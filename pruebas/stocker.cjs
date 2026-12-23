@@ -363,6 +363,29 @@ function armarDatos() {
     fs.readFileSync(path.join(CARPETA, '_gets.log'), 'utf8')
       .includes('stock?local=3&desde=2026-10-11T18%3A00'));
 
+  // Las pausadas a mano llegan aparte y no dependen del stock: un cero NO las pausa.
+  const pausada = () => db.prepare("SELECT pausado FROM variantes WHERE sku = 'ISUPRU-NEG-M'").get().pausado;
+  fs.writeFileSync(path.join(CARPETA, '_stock.json'), JSON.stringify({
+    stock: [{ sku: 'ISUPRU-NEG-M', cantidad: 0 }], pausados: [], generadoEn: '2026-10-11T19:30:00.000Z',
+  }));
+  await stocker.sincronizarStock();
+  chk('en 0 pero sin pausar: no queda pausada', 0, pausada());
+  fs.writeFileSync(path.join(CARPETA, '_stock.json'), JSON.stringify({
+    stock: [{ sku: 'ISUPRU-NEG-M', cantidad: 9 }], pausados: ['ISUPRU-NEG-M'], generadoEn: '2026-10-11T19:40:00.000Z',
+  }));
+  await stocker.sincronizarStock();
+  chk('con stock pero pausada en Stocker: queda pausada', 1, pausada());
+  fs.writeFileSync(path.join(CARPETA, '_stock.json'), JSON.stringify({
+    stock: [{ sku: 'ISUPRU-NEG-M', cantidad: 9 }], generadoEn: '2026-10-11T19:45:00.000Z',
+  }));
+  await stocker.sincronizarStock();
+  chk('una respuesta sin la lista (Stocker viejo) no toca la pausa', 1, pausada());
+  fs.writeFileSync(path.join(CARPETA, '_stock.json'), JSON.stringify({
+    stock: [{ sku: 'ISUPRU-NEG-M', cantidad: 9 }], pausados: [], generadoEn: '2026-10-11T19:50:00.000Z',
+  }));
+  await stocker.sincronizarStock();
+  chk('reactivada en Stocker: vuelve a ofrecerse', 0, pausada());
+
   // Cambiar de local borra lo que había: eran números de otro depósito.
   stocker.elegirLocal({ id: 4, nombre: 'Local Nueva Córdoba' });
   chk('cambiar de local borra el stock que había', null,

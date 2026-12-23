@@ -105,7 +105,7 @@ r.get('/catalogo', (req, res) => {
    * próxima vez que alguien toque el catálogo.
    */
   const variantes = db.prepare(`
-    SELECT v.producto_id, v.sku, v.precio, v.stock,
+    SELECT v.producto_id, v.sku, v.precio, v.pausado,
            COALESCE(c.nombre, v.color) AS color,
            COALESCE(c.hex, '#cccccc')  AS hex,
            COALESCE(t.nombre, v.talle) AS talle,
@@ -154,9 +154,9 @@ r.get('/catalogo', (req, res) => {
   const HACE_30_DIAS = new Date(Date.now() - 30 * 86_400_000).toISOString();
 
   const salida = productos.map((p) => {
-    // Sin stock en el local que despacha (0, no desconocido) el cruce sale del catálogo: la grilla lo muestra «Agotado»
-    // y la curva no lo cuenta. El importador de la tienda (?propias=1) sigue viendo todo.
-    const vs = (porProducto.get(p.id) || []).filter((v) => soloPropias || v.stock !== 0);
+    // Pausada a mano en Stocker: el cruce sale del catálogo (la grilla lo muestra «Agotado» y la curva no lo cuenta).
+    // El stock NO se mira: en 0 se ofrece igual, puede haber en depósito o feria. El importador de la tienda (?propias=1) ve todo.
+    const vs = (porProducto.get(p.id) || []).filter((v) => soloPropias || !v.pausado);
     // Con su hex, para pintar el cuadrito sin una segunda consulta.
     const colores = [...new Map(vs.map((v) => [v.color, v.hex])).entries()]
       .map(([nombre, hex]) => ({ nombre, hex }));
