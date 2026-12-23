@@ -34,7 +34,7 @@ const avisoDelMinimo = ({ minimo, falta }) =>
 function previsualizar(cuerpo) {
   const { datos, ocultos } = clientes.completarConGuardados(cuerpo?.cliente);
   const { cliente, errores: erroresCliente } = validarCliente(datos);
-  const { items, total, unidades, errores } = armarPedido(cuerpo?.carrito);
+  const { items, total, unidades, errores } = armarPedido(cuerpo?.carrito, { sinPausadas: true });
 
   if (!items.length) {
     return { status: 400, json: { message: 'El pedido está vacío.', errores, erroresCliente } };
@@ -118,7 +118,7 @@ async function confirmar(cuerpo, { cuentaId = null, origen = null } = {}) {
     return { status: 400, json: { message: 'Faltan datos para el envío.', erroresCliente } };
   }
 
-  const { items, total, unidades, errores } = armarPedido(cuerpo?.carrito);
+  const { items, total, unidades, errores } = armarPedido(cuerpo?.carrito, { sinPausadas: true });
   if (!items.length) return { status: 400, json: { message: 'El pedido está vacío.', errores } };
 
   /*
@@ -160,6 +160,8 @@ async function confirmar(cuerpo, { cuentaId = null, origen = null } = {}) {
       numero: pedido.numero,
       total: pedido.total,
       unidades: pedido.unidades,
+      // Lo que se cayó del carrito (p. ej. algo que se pausó entre el resumen y la confirmación): el cliente tiene que enterarse.
+      errores,
       // Lo que se sabe sin esperar el envío: la tienda le dice al cliente si le va una copia.
       copiaPorMail: Boolean(pedido.cliente?.email && process.env.MAIL_USER && process.env.MAIL_PASS),
       /*
@@ -195,7 +197,7 @@ async function cambiar(numero, cuerpo, { origen }) {
   if (Object.keys(erroresCliente).length) {
     return { status: 400, json: { message: 'Faltan datos para el envío.', erroresCliente } };
   }
-  const { items, total, unidades, errores } = armarPedido(cuerpo?.carrito);
+  const { items, total, unidades, errores } = armarPedido(cuerpo?.carrito, { sinPausadas: true });
   if (!items.length) return { status: 400, json: { message: 'El pedido está vacío.', errores } };
   const falta = faltaParaElMinimo(total);
   if (falta) return { status: 400, json: { message: avisoDelMinimo(falta), minimo: falta } };
@@ -210,7 +212,7 @@ async function cambiar(numero, cuerpo, { origen }) {
   const pedido = leerPedido(fila.numero);
   avisarSinEsperar({ ...pedido, cambio: true });
   contarleAStocker(fila.id, 'modificado');
-  return { status: 200, json: { numero: pedido.numero, total, unidades, items } };
+  return { status: 200, json: { numero: pedido.numero, total, unidades, items, errores } };
 }
 
 /*

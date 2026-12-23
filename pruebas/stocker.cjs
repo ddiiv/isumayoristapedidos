@@ -386,6 +386,21 @@ function armarDatos() {
   await stocker.sincronizarStock();
   chk('reactivada en Stocker: vuelve a ofrecerse', 0, pausada());
 
+  // La pausa llega sola y sin local elegido: no depende del stock de ningún depósito.
+  stocker.elegirLocal(null);
+  fs.writeFileSync(path.join(CARPETA, '_pausados.json'), JSON.stringify({ pausados: ['ISUPRU-NEG-M'] }));
+  chk('sin local, la pausa igual llega', [true, 1], [(await stocker.sincronizarPausados()).aplicado, pausada()]);
+  fs.writeFileSync(path.join(CARPETA, '_pausados.json'), JSON.stringify({ generadoEn: 'x' }));
+  await stocker.sincronizarPausados();
+  chk('una respuesta sin la lista no toca la pausa', 1, pausada());
+  fs.writeFileSync(path.join(CARPETA, '_pausados.json'), JSON.stringify({ pausados: [] }));
+  await stocker.sincronizarPausados();
+  chk('reactivada en Stocker: la marca sale en la siguiente vuelta, sin local', 0, pausada());
+  chk('y el stock sigue apagado sin local', true, (await stocker.sincronizarStock()).apagado);
+  fs.writeFileSync(path.join(CARPETA, '_pausados.json'), JSON.stringify({ pausados: 'ISUPRU-NEG-M' }));
+  await stocker.sincronizarPausados();
+  chk('algo que no es una lista no pausa nada', 0, pausada());
+
   // Cambiar de local borra lo que había: eran números de otro depósito.
   stocker.elegirLocal({ id: 4, nombre: 'Local Nueva Córdoba' });
   chk('cambiar de local borra el stock que había', null,

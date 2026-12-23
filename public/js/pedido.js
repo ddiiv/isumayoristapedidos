@@ -241,6 +241,9 @@ function leerFormulario() {
 // ── Paso 3: el resumen ────────────────────────────────────────────
 let previsualizacion = null;
 
+// Lo que el servidor sacó del carrito (p. ej. una prenda pausada): el cliente tiene que verlo, no descubrirlo en el total.
+const avisosDelPedido = (errores) => (errores || []).map((e) => `<p class="mensaje error">${esc(e)}</p>`).join('');
+
 function vistaResumen() {
   if (!previsualizacion) return '<p class="cargando">Armando el resumen…</p>';
   const c = previsualizacion.cliente;
@@ -268,6 +271,7 @@ function vistaResumen() {
       </div>
     </div>
     <p class="rotulo separado">PRODUCTOS</p>
+    ${avisosDelPedido(previsualizacion.errores)}
     ${items}
     <div class="total-caja">
       <div><div class="u">${previsualizacion.unidades} unidades</div><div>Total del pedido</div></div>
@@ -297,6 +301,7 @@ function vistaConfirmado() {
       ? 'Vas a ver la confirmación en «Mis pedidos».'
       : 'Si nadie te contacta en las próximas 24 horas, escribinos con este número de pedido.';
   const cabecera = '<p class="mensaje ok">Recibimos tu pedido y quedó guardado.</p>'
+    + avisosDelPedido(confirmado.errores)
     + '<p class="mensaje info">Antes de prepararlo revisamos que tengamos todo el stock. '
     + `${esc(seEntera)}</p>`;
 

@@ -46,6 +46,7 @@ const servidor = http.createServer((req, res) => {
       : req.url.includes('/precios') ? '_precios.json'
       : req.url.includes('/resoluciones') ? '_resoluciones.json'
       : req.url.includes('/locales') ? '_locales.json'
+      : req.url.includes('/pausados') ? '_pausados.json'
       : req.url.includes('/stock') ? '_stock.json' : null;
     if (!archivo) return contestar(404, { message: 'No existe esa ruta.' });
     // Queda registrado qué se preguntó: la prueba mira si viajó el cursor.
@@ -60,6 +61,7 @@ const servidor = http.createServer((req, res) => {
         '_resoluciones.json': { resoluciones: [], hasta: null },
         '_locales.json': { locales: [] },
         '_catalogo.json': { productos: [] },
+        '_pausados.json': { generadoEn: new Date().toISOString() },
         '_stock.json': { stock: [], generadoEn: new Date().toISOString() },
       };
       return contestar(200, vacios[archivo]);

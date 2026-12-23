@@ -45,6 +45,8 @@ const RUTA_PRECIOS = process.env.STOCKER_RUTA_PRECIOS
   || `${RUTA.replace(/\/pedidos$/, '')}/precios`;
 const RUTA_STOCK = process.env.STOCKER_RUTA_STOCK
   || `${RUTA.replace(/\/pedidos$/, '')}/stock`;
+const RUTA_PAUSADOS = process.env.STOCKER_RUTA_PAUSADOS
+  || `${RUTA.replace(/\/pedidos$/, '')}/pausados`;
 const RUTA_CATALOGO = process.env.STOCKER_RUTA_CATALOGO
   || `${RUTA.replace(/\/pedidos$/, '')}/catalogo`;
 const RUTA_LOCALES = process.env.STOCKER_RUTA_LOCALES
@@ -665,6 +667,31 @@ function elegirLocal(local) {
   return localElegido();
 }
 
+/*
+ * Las pausadas a mano en Stocker. Una respuesta sin la lista (Stocker viejo) no toca nada.
+ * La lista manda completa: lo que no está, se reactivó.
+ */
+function aplicarPausados(lista) {
+  if (!Array.isArray(lista)) return false;
+  db.transaction(() => {
+    db.prepare('UPDATE variantes SET pausado = 0 WHERE pausado != 0').run();
+    const pausar = db.prepare('UPDATE variantes SET pausado = 1 WHERE sku = ?');
+    for (const sku of lista) pausar.run(String(sku));
+  })();
+  return true;
+}
+
+/*
+ * Sólo la pausa, sin local elegido y en cada vuelta (20 s): no depende del stock
+ * de ningún local, y esperar al reloj de 15 minutos hacía que «la pausé y sigue
+ * apareciendo». Un Stocker que todavía no tiene la ruta contesta 404: no toca nada.
+ */
+async function sincronizarPausados() {
+  if (!configurado()) return { apagado: true };
+  const datos = await traer(`${URL_BASE}${RUTA_PAUSADOS}`);
+  return { aplicado: aplicarPausados(datos?.pausados) };
+}
+
 async function sincronizarStock({ completo = false } = {}) {
   const local = localElegido();
   if (!configurado() || !local) return { actualizados: 0, apagado: true };
@@ -699,14 +726,7 @@ async function sincronizarStock({ completo = false } = {}) {
   });
   aplicar(datos.stock || []);
 
-  // Las pausadas a mano: Stocker las manda aparte. Una respuesta sin la lista (Stocker viejo) no toca nada.
-  if (Array.isArray(datos.pausados)) {
-    db.transaction(() => {
-      db.prepare('UPDATE variantes SET pausado = 0 WHERE pausado != 0').run();
-      const pausar = db.prepare('UPDATE variantes SET pausado = 1 WHERE sku = ?');
-      for (const sku of datos.pausados) pausar.run(String(sku));
-    })();
-  }
+  aplicarPausados(datos.pausados);
 
   // Con la respuesta cortada no se mueve la marca: la próxima vuelta pide lo mismo.
   if (datos.generadoEn && !datos.truncado) guardarConfig(CLAVE_STOCK, datos.generadoEn);
@@ -830,6 +850,7 @@ function arrancar() {
   const vuelta = () => {
     procesarCola().catch(() => { /* al próximo ciclo */ });
     traerResoluciones().catch(() => { /* queda anotado adentro */ });
+    sincronizarPausados().catch(() => { /* Stocker viejo o caído: la pausa queda como estaba */ });
   };
   vuelta();
   const reloj = setInterval(vuelta, CADA);
@@ -859,7 +880,7 @@ function arrancar() {
 module.exports = {
   configurado, anotar, procesarCola, reintentar, estadoPublico, arrancar, trabados,
   traerResoluciones, sincronizarPrecios, aplicarResolucion,
-  localesDeStocker, localElegido, elegirLocal, sincronizarStock, sincronizarCatalogo, ultimoCatalogo,
+  localesDeStocker, localElegido, elegirLocal, sincronizarStock, sincronizarPausados, sincronizarCatalogo, ultimoCatalogo,
   cuerpoDelPedido, lineasDelPedido, sinDireccion, EVENTOS,
   erroresDeLaVuelta: () => ({
     resoluciones: ultimoErrorVuelta, precios: ultimoErrorPrecios, stock: ultimoErrorStock, catalogo: ultimoErrorCatalogo,

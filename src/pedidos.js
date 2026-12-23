@@ -95,8 +95,13 @@ function validarCliente(datos = {}) {
  * Devuelve `{ items, total, unidades, errores }`. Cada ítem trae el desglose
  * por color con sus talles, que es la forma en que se arma el pedido en el
  * depósito y la que va al PDF.
+ *
+ * `sinPausadas`: lo pausado a mano en Stocker no se puede pedir (ni suelto ni
+ * dentro de una curva, igual que en el catálogo). Lo piden los pedidos nuevos
+ * del cliente; el panel del dueño NO lo usa, porque al rearmar un pedido ya
+ * hecho no puede perder en silencio un renglón que se pausó después.
  */
-function armarPedido(carrito = []) {
+function armarPedido(carrito = [], { sinPausadas = false } = {}) {
   const errores = [];
   const items = [];
   let total = 0;
@@ -131,8 +136,10 @@ function armarPedido(carrito = []) {
     if (!producto) { errores.push(`El producto ${entrada?.skuAgrupador} ya no está en el catálogo.`); continue; }
     if (!producto.visible) { errores.push(`"${producto.titulo}" ya no está disponible.`); continue; }
 
-    const variantes = buscarVariantes.all(producto.id);
-    // STOCKER dio de baja todas sus variantes: no se descarta callado.
+    const todas = buscarVariantes.all(producto.id);
+    const pausadas = sinPausadas ? todas.filter((v) => v.pausado) : [];
+    const variantes = sinPausadas ? todas.filter((v) => !v.pausado) : todas;
+    // STOCKER dio de baja todas sus variantes (o las pausó): no se descarta callado.
     if (!variantes.length) { errores.push(`"${producto.titulo}" ya no está disponible.`); continue; }
     const porSku = new Map(variantes.map((v) => [v.sku, v]));
 
@@ -164,7 +171,8 @@ function armarPedido(carrito = []) {
         if (!n) continue;
         const delColor = variantes.filter((v) => (v.color || '') === color);
         if (!delColor.length) {
-          errores.push(`El color ${color} de "${producto.titulo}" ya no está.`);
+          const pausado = pausadas.some((v) => (v.color || '') === color);
+          errores.push(`El color ${color} de "${producto.titulo}" ya no está${pausado ? ' disponible' : ''}.`);
           continue;
         }
         for (const v of delColor) sumar(v.sku, n);
@@ -186,6 +194,8 @@ function armarPedido(carrito = []) {
         errores.push(`${n} unidades de un solo talle es demasiado. Revisá el número.`);
         continue;
       }
+      const pausada = pausadas.find((v) => v.sku === sku);
+      if (pausada) { errores.push(`${pausada.color} talle ${pausada.talle} de "${producto.titulo}" ya no está disponible.`); continue; }
       if (!porSku.has(sku)) { errores.push(`Una talle/color de "${producto.titulo}" ya no existe.`); continue; }
       sumar(sku, n);
     }

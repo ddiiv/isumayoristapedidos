@@ -155,6 +155,33 @@ const cola = (numero) => db.prepare('SELECT evento FROM stocker_cola WHERE numer
     guardarConfig('minimo_compra', '100000');
     const corto = await pedir('POST', '/asistente/pedidos', { cliente: CLIENTE, carrito: carrito(1) });
     chk('debajo del mínimo no se confirma, y dice cuánto falta', [400, 90000], [corto.status, corto.json?.minimo?.falta]);
+
+    tit('10. LO PAUSADO A MANO NO SE PUEDE PEDIR');
+    guardarConfig('minimo_compra', '0');
+    const pausar = (si) => db.prepare("UPDATE variantes SET pausado = ? WHERE sku = 'ISUPRU-NEG-L'").run(si ? 1 : 0);
+    const previsualizar = (carritoDe) => pedir('POST', '/asistente/pedidos/previsualizar', { cliente: CLIENTE, carrito: carritoDe });
+    pausar(true);
+    const suelta = await previsualizar(carrito(0, 2));
+    chk('el SKU suelto de una pausada: no entra y dice por qué', [400, true], [suelta.status, /ya no está disponible/.test(suelta.json?.errores?.[0] || '')]);
+    const mezcla = await previsualizar(carrito(1, 2));
+    chk('con otra prenda al lado: entra la otra, y avisa de la pausada', [200, 1, 1], [mezcla.status, mezcla.json?.unidades, mezcla.json?.errores?.length]);
+    const catalogo = (await (await fetch(`${base}/catalogo`)).json()).productos.find((x) => x.sku === 'ISUPRU');
+    const curvas = await previsualizar([{ skuAgrupador: 'ISUPRU', curvas: 2 }]);
+    chk('la curva no lleva la pausada y cobra lo mismo que el catálogo', [catalogo.unidadesPorCurva * 2, catalogo.precioPorCurva * 2],
+      [curvas.json?.unidades, curvas.json?.total]);
+    const porColor = await previsualizar([{ skuAgrupador: 'ISUPRU', curvasPorColor: { Negro: 1 } }]);
+    chk('la curva de un color tampoco', 1, porColor.json?.unidades);
+    const hecho = await pedir('POST', '/asistente/pedidos', { cliente: CLIENTE, carrito: carrito(1, 2) });
+    chk('confirmar guarda sin la pausada y se lo dice al cliente', [201, 1, 1], [hecho.status, hecho.json?.unidades, hecho.json?.errores?.length]);
+    chk('en la base no queda el talle pausado', ['M'],
+      JSON.parse(db.prepare('SELECT items FROM pedidos WHERE numero = ?').get(hecho.json?.numero).items)[0].detalle.flatMap((d) => d.talles.map((t) => t.talle)));
+    const cambioPausa = await pedir('PUT', `/asistente/pedidos/${hecho.json?.numero}`, { cliente: CLIENTE, carrito: carrito(1, 3) });
+    chk('cambiar el pedido tampoco la suma, y avisa', [200, 1, 1], [cambioPausa.status, cambioPausa.json?.unidades, cambioPausa.json?.errores?.length]);
+    // El panel del dueño rearma pedidos ya hechos: ahí una prenda pausada después NO se pierde en silencio.
+    chk('rearmar desde el panel la sigue incluyendo', 3, require('../src/pedidos').armarPedido(carrito(1, 2)).unidades);
+    pausar(false);
+    const vuelve = await previsualizar(carrito(1, 2));
+    chk('reactivada vuelve a poder pedirse', [3, 0], [vuelve.json?.unidades, vuelve.json?.errores?.length]);
   } finally {
     server.close();
   }
